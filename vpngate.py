@@ -1133,6 +1133,21 @@ def build_outputs(
     worker_requests: int = 0,
 ) -> dict[str, Any]:
     available = [r for r in results if r.get("success")]
+    for node in available:
+        node.setdefault("relay_country_code", node.get("country_code"))
+        node.setdefault("relay_country", node.get("country"))
+        exit_info = node.get("exit") if isinstance(node.get("exit"), dict) else {}
+        location = exit_info.get("location") if isinstance(exit_info.get("location"), dict) else {}
+        exit_code = ""
+        exit_name = ""
+        for code_candidate, name_candidate in ((exit_info.get("country_code"), exit_info.get("country")), (location.get("country_code"), location.get("country"))):
+            code_text = str(code_candidate or "").strip().upper()
+            if re.fullmatch(r"[A-Z]{2}", code_text):
+                exit_code = code_text
+                exit_name = str(name_candidate or "").strip()
+                break
+        node["country_code"] = exit_code or "??"
+        node["country"] = (exit_name or COUNTRY_ZH.get(exit_code, exit_code)) if exit_code else "出口国家未知"
     countries: dict[str, dict[str, Any]] = {}
     for node in available:
         code = (node.get("country_code") or "").upper() or "??"
@@ -1198,17 +1213,19 @@ def build_nodes_text(data: dict[str, Any], edge_hosts: list[str], cfg: Config) -
             key=lambda n: (n.get("residential") != "residential", n.get("latency_ms") is None, n.get("latency_ms") or 0),
         )
         residential = [n for n in nodes if n.get("residential") == "residential"]
-        others = [n for n in nodes if n.get("residential") != "residential"]
+        datacenter_nodes = [n for n in nodes if n.get("residential") == "datacenter"]
+        unknown_nodes = [n for n in nodes if n.get("residential") not in {"residential", "datacenter"}]
+        others = datacenter_nodes + unknown_nodes
         res_picked = (
             residential
             if cfg.max_residential_per_country == 0
             else residential[: cfg.max_residential_per_country]
         )
-        other_picked = (
-            others
-            if cfg.max_datacenter_per_country == 0
-            else others[: cfg.max_datacenter_per_country]
-        )
+        if cfg.max_datacenter_per_country == 0:
+            other_picked = others
+        else:
+            datacenter_picked = datacenter_nodes[: cfg.max_datacenter_per_country]
+            other_picked = datacenter_picked + unknown_nodes[: cfg.max_datacenter_per_country - len(datacenter_picked)]
         chosen = res_picked + other_picked
         counters = {"residential": 0, "datacenter": 0, "unknown": 0}
         for node in chosen:
